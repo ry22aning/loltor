@@ -4,32 +4,38 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <errno.h>
+#include <sys/ioctl.h>
 
 #define CTRL_KEY(k) ((k) & 0x1f)
 /*** data ***/
-
-struct termios org_term; //terminal's org config, only declaration for NOW
-
+struct editorConfig{
+  int screenrows;
+  int screencols;
+  struct termios org_term; //terminal's org config, only declaration for NOW
+}; struct editorConfig E;
 /*** terminal ***/
 
 void die(const char *s) {
+  write(STDOUT_FILENO, "\x1b[2J", 4);
+  write(STDOUT_FILENO, "\x1b[H", 3);
+
   perror(s);
   exit(1);
 }
 
 void disableRawMode(){
-    if ( tcsetattr(STDIN_FILENO, TCSAFLUSH, &org_term) ==-1)
+    if ( tcsetattr(STDIN_FILENO, TCSAFLUSH, &E.org_term) ==-1)
     die("tcsetattr");
 }
 
 void iLikeitRawpls(){
-    if ( tcgetattr(STDIN_FILENO, &org_term) == -1)
+    if ( tcgetattr(STDIN_FILENO, &E.org_term) == -1)
     die("tcgetattr"); //now we have terminal setting and putting it under orig_termios
     atexit(disableRawMode);
 
 
 
-    struct termios raw = org_term; 
+    struct termios raw = E.org_term; 
     tcgetattr(STDIN_FILENO, &raw);
 
     raw.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);//IXON disable ctrl+s & ctrl+q, ICRNL disable 
@@ -51,22 +57,60 @@ char editorReadKey() {
   }
   return c;
 }
+
+int getWindowSize(int *rows, int *cols) {
+  struct winsize ws;
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || ws.ws_col == 0) {
+    return -1;
+  } else {
+    *cols = ws.ws_col;
+    *rows = ws.ws_row;
+    return 0;
+  }
+}
+
+/** output **/
+
+void editorDrawRows(){
+  int y;
+  for(y=0; y<E.screenrows; y++){
+    write(STDOUT_FILENO, "~\r\n", 3);
+  }
+}
+
+void editorRefreshScreen(){
+  write(STDOUT_FILENO, "\x1b[2J", 4);
+  write(STDOUT_FILENO, "\x1b[H", 3);
+
+  editorDrawRows();
+  write(STDOUT_FILENO, "\x1b[h", 3);
+}
+
 /*** input ***/
 void editorProcessKeypress() {
   char c = editorReadKey();
   switch (c) {
     case CTRL_KEY('q'):
+      write(STDOUT_FILENO, "\x1b[2J", 4);
+      write(STDOUT_FILENO, "\x1b[H", 3);
       exit(0);
       break;
   }
 }
+void initEditor() {
+  if (getWindowSize(&E.screenrows, &E.screencols) == -1) die("getWindowSize");
+}
 
 int main(){
     iLikeitRawpls();
+    intEditor();
+    
 
     char c;
     while(1) {
-        editorProcessKeypress();
+      editorRefreshScreen();  
+      editorProcessKeypress();
+        
     }
 
     return 0;
